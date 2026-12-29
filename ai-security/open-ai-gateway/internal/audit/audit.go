@@ -1,3 +1,6 @@
+// Copyright 2026 open-security-platform Authors.
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // Package audit writes tamper-evident JSONL audit records for open-ai-gateway.
 // The chaining/hashing/serialization engine is shared via platform/audit; this
 // package supplies the gateway-specific record type and Log/OpenFile API.
@@ -36,13 +39,16 @@ func New(w io.Writer) *Logger {
 	return &Logger{chain: platformaudit.New(w)}
 }
 
-// OpenFile opens (creating) an append-only audit file.
+// OpenFile opens (creating) an append-only audit file. A missing or empty file
+// starts a new chain at genesis; a nonempty file is fully verified before it is
+// returned, and the logger resumes from its last verified hash. If verification
+// fails, the file is left untouched and no logger or file handle is returned.
 func OpenFile(path string) (*Logger, *os.File, error) {
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	chain, f, err := platformaudit.OpenFile(path)
 	if err != nil {
 		return nil, nil, err
 	}
-	return New(f), f, nil
+	return &Logger{chain: chain}, f, nil
 }
 
 // Log chains the event's hash and writes one JSON line.

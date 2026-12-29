@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "purple-team"
 version = "0.1.0"
 description = "ATT&CK-based detection coverage, safe testing, and gap analysis."
-license = { text = "Apache-2.0" }
+license = { text = "AGPL-3.0-only" }
 requires-python = ">=3.11"
 
 [tool.setuptools]
