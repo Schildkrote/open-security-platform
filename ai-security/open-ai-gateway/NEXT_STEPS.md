@@ -104,6 +104,7 @@ AI security control plane:
   them as verified until run against a real provider/Ollama stack.
 - Auth stays shared HS256 with static bearer tokens; no JWKS/Keycloak
   discovery, mTLS, or revocation is implemented yet.
-- Repo-wide license/pyproject drift (other components still declaring
-  Apache-2.0) is already queued in the follow-up plan and is outside this
-  docs-only slice.
+- License/pyproject consistency is resolved: all 20 tracked `LICENSE` files
+  match the root AGPL-3.0-only bytes and no first-party `pyproject.toml`
+  retains Apache-2.0. Third-party package-lock license metadata was not
+  rewritten.

@@ -56,9 +56,10 @@
   exact `alg=HS256`, constant-time HMAC, required `sub` (verified principal,
   never the raw token in audit), required numeric `exp`, optional `nbf`,
   configured `iss`/`aud`, bounded leeway (≤60s), token size/encoding limits,
-  and required scope **`mcp:invoke`** (`scope` space-delimited string or `scp`
-  array). `/mcp` verifies auth before reading the body; failures are audited
-  (`anonymous`/`auth`/`unauthorized` + reason) and return 401 or 403 with
+  and required scope **`mcp:invoke`** (space-delimited `scope` string or an
+  array in `scp` or `scopes`). `/mcp` verifies auth before reading the body;
+  failures are audited (`anonymous`/`auth`/`unauthorized` + reason) and return
+  401 or 403 with
   `WWW-Authenticate: Bearer realm="mcp-security-gateway"`.
 - **Admin auth** — `ADMIN_TOKEN` is a raw bearer token required on every
   `/admin/*` route (JWTs ignored), compared in constant time without leaking
@@ -94,8 +95,9 @@
 - **Live-unverified**: real third-party MCP server interoperability and live
   transports remain unproven; the opt-in Ollama proof for `open-ai-gateway`
   was not run here.
-- Repo-wide **license/pyproject drift** (other components still Apache-2.0) is
-  already queued in the follow-up plan and is outside this docs-only slice.
+- **License/pyproject consistency**: all 20 tracked `LICENSE` files match the
+  root AGPL-3.0-only bytes and no first-party `pyproject.toml` retains
+  Apache-2.0. Third-party package-lock license metadata was not rewritten.
 
 ## Real MCP transport (remaining)
 - **Egress enforcement** to server endpoints via a controlled network path.
