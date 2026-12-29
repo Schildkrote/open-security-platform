@@ -97,7 +97,7 @@ With caller auth enabled, the verifier (`src/auth.ts`, dependency-free
 - required numeric `exp`; optional numeric `nbf`; `iss`/`aud` checked only
   when configured (`aud` may be a string or array); leeway capped at 60s;
 - required scope **`mcp:invoke`**, supplied as a space-delimited `scope` string
-  or an array in `scp` (`scope` as an array is insufficient).
+  or an array in `scp` or `scopes` (`scope` as an array is insufficient).
 
 Failure reasons are stable codes: `malformed`, `bad_alg`, `bad_signature`,
 `missing_exp`, `expired`, `not_yet_valid`, `bad_issuer`, `bad_audience`,
@@ -147,10 +147,10 @@ token and send `ADMIN_TOKEN` to `/admin/*`.
   caller auth, admin token path/timing cases, public health, offline default).
   Real third-party MCP server interop, live transports, and the opt-in Ollama
   proof (not run here; see `open-ai-gateway`) remain live-unverified.
-- **License/pyproject drift** across the repository (component `LICENSE` files
-  and some Python `pyproject.toml` files still Apache-2.0) is already queued
-  in the follow-up plan and is outside this docs-only slice; this component
-  remains AGPL-3.0-only.
+- **License/pyproject consistency**: all 20 tracked `LICENSE` files match the
+  root AGPL-3.0-only bytes, and no first-party `pyproject.toml` declares
+  Apache-2.0; this component remains AGPL-3.0-only. Third-party
+  package-lock license metadata was not rewritten.
 
 ## Quickstart
 

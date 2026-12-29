@@ -163,9 +163,10 @@ appends are not safe.
 - **Live-unverified**: the opt-in Ollama proof was not executed here; OpenAI
   and Anthropic connectors were not live-tested. No production or OIAF
   integration claim is made.
-- **Repo-wide license/pyproject drift** (Apache-2.0 markers in other
-  components/languages) is already queued in the follow-up plan and is outside
-  this docs-only slice; this component remains AGPL-3.0-only.
+- **License/pyproject consistency**: all 20 tracked `LICENSE` files match the
+  root AGPL-3.0-only bytes, and no first-party `pyproject.toml` declares
+  Apache-2.0; this component remains AGPL-3.0-only. Third-party package-lock
+  license metadata was not rewritten.
 
 ## Architecture
 
