@@ -46,6 +46,57 @@
 - HTTP transport has no session management (`Mcp-Session-Id`), resumability, or
   GET-stream listening — single-shot POST + optional SSE body only.
 
+## Done — caller and admin auth (with evidence)
+
+- **Caller auth on `/mcp`** (`src/auth.ts`, `src/server.ts`) — opt-in via
+  `REQUIRE_AUTH=1` plus `AUTH_SECRET` (at least 32 UTF-8 bytes); optional
+  `AUTH_ISSUER`/`AUTH_AUDIENCE`. Invalid or ambiguous auth configuration
+  (unsupported `REQUIRE_AUTH`, auth vars without `REQUIRE_AUTH=1`, missing/short
+  secret) fails startup closed. The dependency-free HS256 verifier enforces
+  exact `alg=HS256`, constant-time HMAC, required `sub` (verified principal,
+  never the raw token in audit), required numeric `exp`, optional `nbf`,
+  configured `iss`/`aud`, bounded leeway (≤60s), token size/encoding limits,
+  and required scope **`mcp:invoke`** (`scope` space-delimited string or `scp`
+  array). `/mcp` verifies auth before reading the body; failures are audited
+  (`anonymous`/`auth`/`unauthorized` + reason) and return 401 or 403 with
+  `WWW-Authenticate: Bearer realm="mcp-security-gateway"`.
+- **Admin auth** — `ADMIN_TOKEN` is a raw bearer token required on every
+  `/admin/*` route (JWTs ignored), compared in constant time without leaking
+  length; missing/wrong returns 401. `HOST` defaults to `127.0.0.1`. If
+  `ADMIN_TOKEN` is unset and `HOST` is non-loopback, startup is refused; if
+  unset on loopback, `/admin/*` is unprotected (and can register `stdio:`
+  servers/secrets) — documented as unsafe beyond local development.
+  `/healthz` remains public.
+- **Offline compatibility preserved** — with `REQUIRE_AUTH` and all auth vars
+  unset/empty, `/mcp` keeps legacy behavior (unverified bearer string as
+  principal label). This mode is not network-safe.
+- **Evidence** — `test/auth.test.ts`: valid scoped token/`scp` array,
+  missing/wrong scope, required/enforced `exp`, `nbf`, leeway bounds,
+  issuer/audience only when configured, alg/signature/malformed/subject
+  attacks, constant-time comparison; startup fail-closed matrix and valid
+  startup; HTTP success audits `sub` not token, missing/malformed/wrong-scope/
+  expired/nbf/alg/signature refused, `/healthz` open, admin token required and
+  JWTs ignored, same-prefix/longer/shorter admin tokens refused, offline
+  default keeps legacy `/mcp`.
+
+### Threat model limits
+
+- **Shared HS256 only** — no JWKS fetching, no Keycloak/OIDC discovery, no
+  mTLS, no revocation/denylist; static bearer handling with a shared symmetric
+  secret.
+- **Audit chain is unkeyed SHA-256** (`src/audit.ts`) verified on request via
+  `GET /admin/audit/verify`: detects local modifications to rows/links but not
+  wholesale DB/file replacement with a freshly computed consistent chain or
+  whole-record tail truncation. No WORM storage, external anchor, or continuous
+  monitoring; concurrent writer safety is not claimed.
+- **Unauthenticated modes are unsafe**: offline-compat `/mcp` and loopback
+  `/admin/*` without `ADMIN_TOKEN` are trusted-local-development only.
+- **Live-unverified**: real third-party MCP server interoperability and live
+  transports remain unproven; the opt-in Ollama proof for `open-ai-gateway`
+  was not run here.
+- Repo-wide **license/pyproject drift** (other components still Apache-2.0) is
+  already queued in the follow-up plan and is outside this docs-only slice.
+
 ## Real MCP transport (remaining)
 - **Egress enforcement** to server endpoints via a controlled network path.
 - Crawl child/remote `tools/list` into the registry with poisoning re-scan on
@@ -58,9 +109,15 @@
 - Detect **rug-pull** attacks (tool behavior changing after approval).
 
 ## Authorization & identity
-- Require an **`agent-identity` token** per call; scope tools by token.
-- **Per-principal tool ACLs** and just-in-time approval workflows.
-- **OAuth on-behalf-of** so tools act with the user's permissions.
+- Landed baseline: shared-secret HS256 caller JWT with `sub`, required
+  `mcp:invoke` scope, and separate `ADMIN_TOKEN` for admin routes (see Done
+  above). Remaining:
+- **Full OIDC / JWKS / mTLS / revocation** instead of a single shared HS256
+  secret and static bearer tokens.
+- **Per-principal tool ACLs** and just-in-time approval workflows (today scope
+  is gateway-wide `mcp:invoke`, not per-tool).
+- **OAuth on-behalf-of** / `agent-identity` integration so tools act with a
+  scoped user/agent identity.
 
 ## Governance & observability
 - OpenTelemetry traces of every tool call; cost/latency metrics.

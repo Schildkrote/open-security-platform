@@ -35,7 +35,7 @@ To work on one component, `cd` into it and use its native tooling:
 - Offensive components must preserve the **safety model**: authorized scope only,
   no external calls, no destructive payloads, no real exfiltration, full audit.
 - Update the component's `README.md` and `NEXT_STEPS.md` as appropriate.
-- All contributions are licensed under Apache-2.0 (see [LICENSE](LICENSE)).
+- All contributions are licensed under AGPL-3.0-only (see [LICENSE](LICENSE)).
 
 ## Pull requests
 

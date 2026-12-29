@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "ai-compliance-hub"
 version = "0.1.0"
 description = "AI GRC: control library, framework mapping, risk register, evidence trail, and cards."
-license = { text = "Apache-2.0" }
+license = { text = "AGPL-3.0-only" }
 requires-python = ">=3.11"
 
 [tool.setuptools]

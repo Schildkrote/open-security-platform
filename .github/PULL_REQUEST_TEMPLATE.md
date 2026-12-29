@@ -21,4 +21,4 @@
 - [ ] I updated the component's `README.md` / `NEXT_STEPS.md` if needed.
 - [ ] Offensive/AI components preserve the safety model (authorized scope only,
       no destructive payloads, no real exfiltration, full audit).
-- [ ] This contribution is licensed under Apache-2.0.
+- [ ] This contribution is licensed under AGPL-3.0-only (see `LICENSE`).

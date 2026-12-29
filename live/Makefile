@@ -9,6 +9,7 @@
 #   make up       # config + certs + compose up -d, wait for all healthy
 #   make proofs   # run every proof script (stack must be up)
 #   make proof-openbao | proof-defectdojo | proof-ollama | proof-keycloak | proof-wazuh
+#                 # proof-ollama explicitly sets OSP_LIVE_OLLAMA=1 to opt in
 #   make down     # compose down + remove named volumes (destroys all state)
 #   make verify-compose  # offline: python yaml checks incl. loopback-only ports
 
@@ -97,8 +98,8 @@ proof-openbao: ## Proof: open-pam-jit -> OpenBao via internal/bao (Real client)
 proof-defectdojo: ## Proof: pentest-manager -> DefectDojo via FindingsSink (--live gate)
 	@bash proofs/defectdojo.sh
 
-proof-ollama: ## Proof: open-ai-gateway -> Ollama via the Real provider connector
-	@bash proofs/ollama.sh
+proof-ollama: ## Proof: open-ai-gateway -> Ollama via the Real provider connector (explicit opt-in)
+	@OSP_LIVE_OLLAMA=1 bash proofs/ollama.sh
 
 proof-keycloak: ## Proof: Keycloak OIDC smoke check (well-known + token endpoint)
 	@bash proofs/keycloak.sh

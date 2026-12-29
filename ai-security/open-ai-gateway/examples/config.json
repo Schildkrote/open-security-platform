@@ -5,6 +5,10 @@
   "redact_response": true,
   "audit_file": "audit.jsonl",
   "default_action": "allow",
+  "require_auth": false,
+  "auth_secret": "",
+  "auth_issuer": "",
+  "auth_audience": "",
   "limits": {
     "RequestsPerMinute": 60,
     "BudgetTokens": 1000000,

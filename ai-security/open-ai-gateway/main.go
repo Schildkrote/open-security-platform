@@ -1,3 +1,6 @@
+// Copyright 2026 open-security-platform Authors.
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // Command open-ai-gateway runs a self-hosted LLM/agent gateway and firewall.
 package main
 
@@ -8,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 
 	"github.com/Schildkrote/open-ai-gateway/internal/audit"
 	"github.com/Schildkrote/open-ai-gateway/internal/config"
@@ -28,6 +32,15 @@ func main() {
 	if err != nil {
 		log.Fatalf("load config: %v", err)
 	}
+
+	// Verify the existing audit trail (and resume its hash chain) before
+	// starting any provider or listener. A corrupt file must stop startup so
+	// the gateway never serves or appends to a broken trail.
+	auditLogger, f, err := audit.OpenFile(cfg.AuditFile)
+	if err != nil {
+		log.Fatalf("open audit file: %v", err)
+	}
+	defer f.Close()
 
 	// LLM provider selection (Phase 3 connectors). Default = offline mock upstream
 	// so the gateway runs with zero network access; set OSP_LLM_PROVIDER to
@@ -57,12 +70,6 @@ func main() {
 		reg.Register(t)
 	}
 
-	auditLogger, f, err := audit.OpenFile(cfg.AuditFile)
-	if err != nil {
-		log.Fatalf("open audit file: %v", err)
-	}
-	defer f.Close()
-
 	gw := &proxy.Gateway{
 		UpstreamURL:    cfg.UpstreamURL,
 		Engine:         engine,
@@ -73,7 +80,7 @@ func main() {
 		Authorize:      authorize,
 	}
 
-	mux := buildMux(gw, reg, os.Getenv("OSP_AUTH_SECRET"))
+	mux := buildMux(gw, reg, cfg)
 
 	log.Printf("open-ai-gateway listening on %s (upstream=%s)", cfg.Listen, cfg.UpstreamURL)
 	log.Fatal(http.ListenAndServe(cfg.Listen, mux))
@@ -97,16 +104,23 @@ func main() {
 //   - it is NOT served from the tool registry, which is a different domain object
 //     (Name/Kind/Risk/Endpoint/Scopes) and is already exposed under the
 //     authenticated /admin/tools route. Serving it here would mislabel tools as
-//     models AND disclose their endpoints and scopes on an unauthenticated path.
+//     models AND disclose their endpoints and scopes on the invocation path.
 //   - it is NOT proxied upstream, which would advertise model names that no
 //     policy rule was written against.
 //
+// Auth is enabled when require_auth is true or any auth_secret is configured
+// (preserving the legacy implicit OSP_AUTH_SECRET behaviour). When enabled,
+// /v1/models and /v1/* require scope gateway:invoke, and /admin/tools requires
+// gateway:admin; /healthz stays public. When both are unset, the explicit
+// offline passthrough mode preserves existing local tests and is NOT
+// network-safe.
+//
 // Clients that hard-require a non-empty catalogue should be pointed at their
 // provider's own endpoint rather than at this gateway.
-func buildMux(gw http.Handler, reg *registry.Registry, authSecret string) http.Handler {
+func buildMux(gw http.Handler, reg *registry.Registry, cfg config.Config) http.Handler {
 	mux := http.NewServeMux()
 
-	mux.HandleFunc("/v1/models", func(w http.ResponseWriter, r *http.Request) {
+	models := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
@@ -121,7 +135,6 @@ func buildMux(gw http.Handler, reg *registry.Registry, authSecret string) http.H
 			"data":   []any{},
 		})
 	})
-	mux.Handle("/v1/", gw)
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte("ok"))
 	})
@@ -141,9 +154,24 @@ func buildMux(gw http.Handler, reg *registry.Registry, authSecret string) http.H
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		}
 	})
-	// Opt-in shared OIDC/JWT auth (Phase 1): set OSP_AUTH_SECRET to protect the
-	// admin API. Empty secret = open (offline default).
-	mux.Handle("/admin/tools", auth.Middleware(authSecret, "gateway:admin", adminTools))
+
+	secret := strings.TrimSpace(cfg.AuthSecret)
+	authEnabled := cfg.RequireAuth || cfg.AuthSecret != ""
+	if !authEnabled {
+		// Explicit offline passthrough mode (documented, not network-safe).
+		mux.Handle("/v1/models", models)
+		mux.Handle("/v1/", gw)
+		mux.Handle("/admin/tools", adminTools)
+		return mux
+	}
+
+	opts := auth.VerifyOptions{
+		Issuer:   strings.TrimSpace(cfg.AuthIssuer),
+		Audience: strings.TrimSpace(cfg.AuthAudience),
+	}
+	mux.Handle("/v1/models", auth.ProtectedMiddleware(secret, "gateway:invoke", opts, models))
+	mux.Handle("/v1/", auth.ProtectedMiddleware(secret, "gateway:invoke", opts, gw))
+	mux.Handle("/admin/tools", auth.ProtectedMiddleware(secret, "gateway:admin", opts, adminTools))
 
 	return mux
 }

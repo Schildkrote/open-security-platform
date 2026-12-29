@@ -7,7 +7,8 @@ import { setSecret } from "./secrets.ts";
 import * as audit from "./audit.ts";
 import { CompositeTransport, HttpTransport, makeExecutor } from "./transport.ts";
 import { StdioTransport } from "./stdio.ts";
-import type { JsonRpcRequest } from "./jsonrpc.ts";
+import { ERR, error, type JsonRpcRequest } from "./jsonrpc.ts";
+import { AuthConfigError, bearerOf, constantTimeEqual, loadAuthConfig, verifyJwt, type AuthConfig } from "./auth.ts";
 
 function json(res: ServerResponse, status: number, body: unknown): void {
   res.writeHead(status, { "content-type": "application/json" });
@@ -22,9 +23,10 @@ function readBody(req: IncomingMessage): Promise<string> {
   });
 }
 
+// Raw bearer credential. Only used for the offline-compat principal and the
+// admin token; with caller auth on, /mcp principals come from the verified `sub`.
 function principalOf(req: IncomingMessage): string | null {
-  const h = req.headers.authorization ?? "";
-  return h.startsWith("Bearer ") ? h.slice(7) : null;
+  return bearerOf(req.headers.authorization);
 }
 
 // A sensible default policy: block shell execution, require approval for payments.
@@ -33,7 +35,10 @@ export const defaultPolicy = new PolicyEngine([
   { name: "approve-payments", toolPattern: "^payment", decision: "approve", reason: "financial action" },
 ]);
 
-export function buildHandler(db: DB, gateway: Gateway, adminToken?: string) {
+// `auth` is the verified-caller config (REQUIRE_AUTH=1). When null/undefined the
+// gateway runs in explicit offline-compatibility mode: /mcp keeps its legacy
+// behaviour and the bearer value is the (unverified) principal label.
+export function buildHandler(db: DB, gateway: Gateway, adminToken?: string, auth?: AuthConfig | null) {
   return async (req: IncomingMessage, res: ServerResponse) => {
     const path = new URL(req.url ?? "/", "http://localhost").pathname;
     const method = req.method ?? "GET";
@@ -44,17 +49,36 @@ export function buildHandler(db: DB, gateway: Gateway, adminToken?: string) {
       // `stdio:` endpoints that spawn local processes — so it must never be
       // reachable unauthenticated on a network interface. When an admin token
       // is configured, every /admin/* call must present it as a bearer token.
-      // Constant-time-ish comparison is unnecessary here (the value is a shared
-      // secret compared once per request), but we do compare full strings.
+      // The comparison is constant-time and length-blind (digest-then-compare).
       if (path.startsWith("/admin/") && adminToken) {
-        if (principalOf(req) !== adminToken) {
+        const presented = principalOf(req);
+        if (presented === null || !constantTimeEqual(presented, adminToken)) {
           return json(res, 401, { error: "unauthorized: admin token required" });
         }
       }
 
       if (path === "/mcp" && method === "POST") {
+        let principal = principalOf(req);
+        if (auth) {
+          // Verify before reading the body. The audit principal is the verified
+          // `sub`, never the bearer token itself.
+          const token = principal;
+          const verdict = token === null ? null : verifyJwt(token, auth);
+          if (!verdict?.ok) {
+            const reason = verdict ? verdict.reason : "missing_token";
+            audit.audit(db, { principal: "anonymous", method: "auth", decision: "unauthorized", reason });
+            const status = reason === "insufficient_scope" ? 403 : 401;
+            res.setHeader("www-authenticate", 'Bearer realm="mcp-security-gateway"');
+            return json(
+              res,
+              status,
+              error(null, status === 403 ? ERR.FORBIDDEN : ERR.UNAUTHORIZED, status === 403 ? "insufficient scope" : "authentication required"),
+            );
+          }
+          principal = verdict.sub;
+        }
         const rpc = JSON.parse(await readBody(req)) as JsonRpcRequest;
-        const response = await gateway.handle(db, rpc, principalOf(req));
+        const response = await gateway.handle(db, rpc, principal);
         return json(res, 200, response);
       }
 
@@ -79,10 +103,19 @@ export function buildHandler(db: DB, gateway: Gateway, adminToken?: string) {
 
 const isMain = process.argv[1]?.endsWith("server.ts");
 if (isMain) {
+  // Fail closed before touching anything else if the auth config is invalid.
+  let authConfig: AuthConfig | null = null;
+  try {
+    authConfig = loadAuthConfig(process.env);
+  } catch (e) {
+    if (!(e instanceof AuthConfigError)) throw e;
+    console.error(`refusing to start: ${e.message}`);
+    process.exit(1);
+  }
   const db = openDB(process.env.DB_PATH ?? ":memory:");
   const options: GatewayOptions = {
     allowedDomains: (process.env.ALLOWED_DOMAINS ?? "").split(",").filter(Boolean),
-    requireAuth: process.env.REQUIRE_AUTH === "1",
+    requireAuth: authConfig !== null,
   };
   // Phase 3: real MCP transports. MCP_TRANSPORT selects the executor:
   //   http  — all servers with an endpoint are called over Streamable-HTTP/SSE
@@ -141,7 +174,7 @@ if (isMain) {
     );
     process.exit(1);
   }
-  createServer(buildHandler(db, gateway, adminToken || undefined)).listen(port, host, () =>
-    console.log(`mcp-security-gateway listening on ${host}:${port}${adminToken ? " (admin auth on)" : ""}`),
+  createServer(buildHandler(db, gateway, adminToken || undefined, authConfig)).listen(port, host, () =>
+    console.log(`mcp-security-gateway listening on ${host}:${port}${adminToken ? " (admin auth on)" : ""}${authConfig ? " (caller auth on)" : ""}`),
   );
 }

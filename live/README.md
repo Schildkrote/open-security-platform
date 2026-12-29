@@ -8,7 +8,9 @@ Mock→Real seam end to end.
 **Requires Docker** (Docker Engine + the `docker compose` v2 plugin), plus
 `go`, `node` (>= 22.6), `python3`, `curl` and `openssl` on the host for the
 proof scripts. Nothing here runs in offline CI: the root `make test` /
-`make verify` fan-out deliberately excludes this directory.
+`make verify` fan-out deliberately excludes this directory. **No live proof is
+run by default** — `live/`'s default `make` target only prints help, and live
+proofs run only when explicitly invoked against a stack you brought up.
 
 All published ports are bound to **127.0.0.1 only** — the stack is unreachable
 from the network. Credentials are random, local-only values generated into
@@ -28,13 +30,13 @@ live/
 │   ├── gen-env.sh            # generate .env with random local-only credentials
 │   ├── fetch-wazuh-config.sh # fetch + verify pinned wazuh-docker v4.14.7 configs
 │   ├── validate_compose.py   # OFFLINE compose validation (YAML, loopback-only…)
-│   └── run-proofs.sh         # run every proof, tally PASS/FAIL
+│   └── run-proofs.sh         # run every proof, tally PASS/SKIP/FAIL
 └── proofs/
     ├── keycloak.sh           # OIDC smoke: well-known + jwks + token endpoint
     ├── wazuh.sh              # manager API smoke (see "Honest scope" below)
     ├── defectdojo.sh         # pentest-manager → DefectDojo via FindingsSink
     ├── openbao.sh            # open-pam-jit → OpenBao via internal/bao
-    └── ollama.sh             # open-ai-gateway → Ollama via provider.Ollama
+    └── ollama.sh             # open-ai-gateway → Ollama via provider.Ollama (opt-in)
 ```
 
 ## Exact commands
@@ -54,13 +56,15 @@ From the repository root (equivalently: `cd live && make …`):
 #    ~4GB RAM headroom).
 make live-up
 
-# 2. Run all proofs (each waits for its own service health first).
+# 2. Run all proofs (each waits for its own service health first). The Ollama
+#    proof is skipped unless OSP_LIVE_OLLAMA=1 is set; the tally records it as
+#    SKIP, never PASS.
 make live-proofs
 
 #    …or individually:
 make -C live proof-openbao        # open-pam-jit → OpenBao (internal/bao)
 make -C live proof-defectdojo     # pentest-manager → DefectDojo (--live gate)
-make -C live proof-ollama         # open-ai-gateway → Ollama (provider path)
+make -C live proof-ollama         # open-ai-gateway → Ollama (explicit OSP_LIVE_OLLAMA=1 opt-in)
 make -C live proof-keycloak       # Keycloak OIDC smoke check
 make -C live proof-wazuh          # Wazuh manager API smoke check
 
@@ -82,7 +86,7 @@ diagnostic on stderr and exits non-zero.
 |---|---|---|
 | openbao.sh | `identity/open-pam-jit` binary with `BAO_ADDR`+`BAO_TOKEN` set → `internal/bao.NewClient` (Real KV v2 client, per main.go) | JIT credential minted by the component is stored in OpenBao and reads back byte-identical via the component; the key is independently visible in OpenBao KV v2. |
 | defectdojo.sh | `offensive/pentest-manager` server with `--live=external-findings-push` + `DEFECTDOJO_URL`/`DEFECTDOJO_API_KEY` → the Real `DefectDojo` FindingsSink in `src/defectdojo.ts` | Finding created through the component's HTTP API appears in DefectDojo with `vuln_id_from_tool` == the component's finding id, severity mapped, attached to the seeded test. |
-| ollama.sh | `ai-security/open-ai-gateway` binary with `OSP_LLM_PROVIDER=ollama` → `provider.FromEnv("ollama")` Real connector endpoint | Chat completion round-trips through the gateway's full pipeline and returns content; the audit log records the allowed, proxied request. |
+| ollama.sh | `ai-security/open-ai-gateway` binary with `OSP_LLM_PROVIDER=ollama`, `require_auth: true` + issuer/audience, and an in-memory `OSP_AUTH_SECRET` → `provider.FromEnv("ollama")` Real connector endpoint | An unauthenticated request is rejected with 401; a locally minted HS256 `gateway:invoke` token (Python stdlib HMAC/base64url) is handed to curl via stdin (`--config -`) and lets a chat completion round-trip through the gateway's full pipeline and return content; the audit log records the allowed, proxied request. |
 | keycloak.sh | none (infrastructure proof) — realm well-known discovery + jwks + admin-cli password grant | Discovery document is structurally valid for the imported `osp` realm; token endpoint mints a JWT with expected claims. |
 | wazuh.sh | none — see honest scope below | Manager REST API answers, JWT auth works, version matches the pinned image, core daemons running. |
 
@@ -95,6 +99,26 @@ proof therefore passes `--live=external-findings-push` explicitly — the whole
 point is to exercise the gated real path — and asserts the gate banner
 (`live-gate: ON [external-findings-push]`) appears in the component log before
 continuing. The offline default is untouched.
+
+### Opt-in Ollama proof
+
+`ollama.sh` does build/network/Docker work only when `OSP_LIVE_OLLAMA=1` is
+set. Without it the script prints a visible `SKIP` and exits 0 without touching
+Go, curl, Docker, or `live/.env`, so `run-proofs.sh` records it as skipped
+(never passed). `make -C live proof-ollama` sets `OSP_LIVE_OLLAMA=1`
+deliberately; plain `make live-proofs` / `make proofs` leaves it unset and
+skips the proof. The root `make verify` remains offline and never invokes this
+harness.
+
+When opt-in is enabled, the gateway runs with `require_auth: true` and
+configured `auth_issuer`/`auth_audience`; the HS256 signing secret is generated
+in memory and handed to the gateway only via `OSP_AUTH_SECRET`, never written
+to `live/tmp`, `.env`, or config files. The proof mints a short-lived
+`gateway:invoke` token locally with Python's stdlib (`hmac`, `hashlib`,
+`base64`) and passes it to curl over stdin via `curl -q --config -`, so the
+bearer token never appears in process listings, on disk, or in logs. It
+asserts an unauthenticated request gets HTTP 401, then asserts the
+authenticated completion and audit trail.
 
 ### Honest scope: the Wazuh proof
 

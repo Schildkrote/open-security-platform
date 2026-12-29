@@ -1,3 +1,6 @@
+// Copyright 2026 open-security-platform Authors.
+// SPDX-License-Identifier: AGPL-3.0-only
+
 package main
 
 import (
@@ -7,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Schildkrote/open-ai-gateway/internal/config"
 	"github.com/Schildkrote/open-ai-gateway/internal/registry"
 )
 
@@ -20,10 +24,11 @@ import (
 //     because mux.Handle("/v1/", gw) routed a bodyless GET into a POST-only
 //     handler. The old code silently forwarded an empty body upstream; the fix
 //     made the breakage loud, and then answered the route directly.
-//   - the disclosure question that the N6 fix had to get right: /v1/models is
-//     UNAUTHENTICATED, and the tool registry carries Endpoint and Scopes. Serving
-//     the registry there would have been an information-disclosure bug introduced
-//     by the fix itself.
+//   - the disclosure question that the N6 fix had to get right: /v1/models has
+//     no tool registry data (and in explicit offline mode is unauthenticated),
+//     while the tool registry carries Endpoint and Scopes. Serving the registry
+//     there would have been an information-disclosure bug introduced by the fix
+//     itself.
 //
 // buildMux exists so these are testable at all.
 // ---------------------------------------------------------------------------
@@ -54,9 +59,15 @@ func registryWithSecretTool(t *testing.T) *registry.Registry {
 	return reg
 }
 
+// offlineConfig is the explicit offline/demo configuration (no auth secret and
+// require_auth=false). It is NOT network-safe.
+func offlineConfig() config.Config {
+	return config.Default()
+}
+
 func TestModelsRouteIsAnsweredNotFailedWith400(t *testing.T) {
 	gw := &stubGateway{}
-	mux := buildMux(gw, registry.New(), "")
+	mux := buildMux(gw, registry.New(), offlineConfig())
 
 	req := httptest.NewRequest(http.MethodGet, "/v1/models", nil)
 	rr := httptest.NewRecorder()
@@ -97,14 +108,15 @@ func TestModelsRouteIsAnsweredNotFailedWith400(t *testing.T) {
 
 func TestModelsRouteDoesNotDiscloseTheToolRegistry(t *testing.T) {
 	reg := registryWithSecretTool(t)
-	mux := buildMux(&stubGateway{}, reg, "")
+	mux := buildMux(&stubGateway{}, reg, offlineConfig())
 
 	rr := httptest.NewRecorder()
 	mux.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/v1/models", nil))
 	body := rr.Body.String()
 	t.Logf("GET /v1/models -> %d %s", rr.Code, body)
 
-	// /v1/models is UNAUTHENTICATED. None of the registry's internals may appear.
+	// /v1/models in offline mode has no auth, and none of the registry's
+	// internals may appear under any auth mode either.
 	for _, forbidden := range []string{
 		"internal-payments",
 		"payments.internal.example.corp",
@@ -120,7 +132,7 @@ func TestModelsRouteDoesNotDiscloseTheToolRegistry(t *testing.T) {
 }
 
 func TestModelsRouteMethodHandling(t *testing.T) {
-	mux := buildMux(&stubGateway{}, registry.New(), "")
+	mux := buildMux(&stubGateway{}, registry.New(), offlineConfig())
 
 	for _, tc := range []struct {
 		method string
@@ -150,7 +162,7 @@ func TestModelsRouteMethodHandling(t *testing.T) {
 // must not shadow the inference path it sits beside.
 func TestInferenceRouteStillReachesTheGateway(t *testing.T) {
 	gw := &stubGateway{}
-	mux := buildMux(gw, registry.New(), "")
+	mux := buildMux(gw, registry.New(), offlineConfig())
 
 	rr := httptest.NewRecorder()
 	mux.ServeHTTP(rr, httptest.NewRequest(http.MethodPost, "/v1/chat/completions",
@@ -163,7 +175,7 @@ func TestInferenceRouteStillReachesTheGateway(t *testing.T) {
 }
 
 func TestHealthzRoute(t *testing.T) {
-	mux := buildMux(&stubGateway{}, registry.New(), "")
+	mux := buildMux(&stubGateway{}, registry.New(), offlineConfig())
 	rr := httptest.NewRecorder()
 	mux.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/healthz", nil))
 	if rr.Code != http.StatusOK || strings.TrimSpace(rr.Body.String()) != "ok" {
@@ -174,16 +186,16 @@ func TestHealthzRoute(t *testing.T) {
 // ---------------------------------------------------------------------------
 // /admin/tools auth gate.
 //
-// Honest caveat, recorded rather than glossed: auth.Middleware treats an EMPTY
-// secret as "auth disabled" (passthrough) so components work offline by default.
-// That is pre-existing platform behaviour, not something this branch introduced,
-// and the second subtest pins it so a future reader cannot mistake the default
-// deployment for an authenticated one.
+// Offline passthrough requires BOTH require_auth=false and an empty secret.
+// Setting a secret enables strict auth implicitly (legacy OSP_AUTH_SECRET
+// behaviour); this test pins that a configured secret protects the admin route.
 // ---------------------------------------------------------------------------
 
 func TestAdminToolsRequiresAuthWhenASecretIsSet(t *testing.T) {
 	reg := registryWithSecretTool(t)
-	mux := buildMux(&stubGateway{}, reg, "test-admin-secret")
+	cfg := config.Default()
+	cfg.AuthSecret = "test-admin-secret"
+	mux := buildMux(&stubGateway{}, reg, cfg)
 
 	rr := httptest.NewRecorder()
 	mux.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/admin/tools", nil))
@@ -199,15 +211,15 @@ func TestAdminToolsRequiresAuthWhenASecretIsSet(t *testing.T) {
 
 func TestAdminToolsIsOpenWhenNoSecretIsConfigured(t *testing.T) {
 	reg := registryWithSecretTool(t)
-	mux := buildMux(&stubGateway{}, reg, "")
+	mux := buildMux(&stubGateway{}, reg, offlineConfig())
 
 	rr := httptest.NewRecorder()
 	mux.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/admin/tools", nil))
 	t.Logf("GET /admin/tools (no secret) -> %d %.160s", rr.Code, rr.Body.String())
 
-	// Documents the offline default: no secret = no auth. If this ever becomes
-	// authenticated by default, this test SHOULD fail and be updated - that would
-	// be a security improvement, not a regression.
+	// Documents the explicit offline default: no require_auth and no secret =
+	// no auth. Note this mode is NOT network-safe; protected deployments set
+	// require_auth=true (or a secret).
 	if rr.Code != http.StatusOK {
 		t.Errorf("/admin/tools = %d with no secret configured; the documented offline "+
 			"default is passthrough 200. If this changed deliberately, update this test.", rr.Code)
