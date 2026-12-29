@@ -27,7 +27,10 @@ for script in "$PROOFS_DIR"/*.sh; do
   if [[ -n "$out" ]]; then
     printf '%s\n' "$out"
   fi
-  if (( rc == 0 )) && printf '%s\n' "$out" | grep -q '^SKIP:'; then
+  # Classify a successful proof by its FINAL PASS:/SKIP: status line, not the
+  # mere presence of any SKIP line. A proof may print SKIP early and then PASS.
+  last_status="$(printf '%s\n' "$out" | grep -E '^(PASS|SKIP):' | tail -n 1 || true)"
+  if (( rc == 0 )) && [[ "$last_status" == SKIP:* ]]; then
     skipped="$skipped $name"
     skipped_count=$((skipped_count + 1))
     echo "SKIP: $name"

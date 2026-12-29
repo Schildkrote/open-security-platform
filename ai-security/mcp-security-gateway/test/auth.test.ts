@@ -255,6 +255,30 @@ test("HTTP auth: valid token succeeds and audit principal is sub, not the token"
   }
 });
 
+test("HTTP auth: authenticated malformed JSON returns generic 400 with no marker leakage", async () => {
+  const { server, base, db } = await listen(cfg);
+  try {
+    const token = mint(good({ sub: "malformed-json-client" }));
+    const marker = "MALFORMED_BODY_MARKER_7c1e9b5a_unique";
+    const body = `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"search","arguments":{"note":"${marker}"`;
+    const res = await fetch(`${base}/mcp`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+      body,
+    });
+    assert.equal(res.status, 400);
+    const text = await res.text();
+    assert.ok(!text.includes(marker), "response leaked malformed request body");
+    assert.ok(!text.includes(token), "response leaked bearer token");
+    assert.deepEqual(JSON.parse(text), { error: "bad request" });
+    const rows = audit.recent(db) as Array<Record<string, unknown>>;
+    assert.ok(!JSON.stringify(rows).includes(marker));
+    assert.ok(!JSON.stringify(rows).includes(token));
+  } finally {
+    server.close();
+  }
+});
+
 test("HTTP auth: missing, malformed, wrong-scope, expired, nbf, alg, signature are refused", async () => {
   const { server, base, db } = await listen({ ...cfg, issuer: "idp", audience: "gw" });
   const claims = (extra: Record<string, unknown> = {}) => good({ iss: "idp", aud: "gw", ...extra });
