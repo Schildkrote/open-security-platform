@@ -90,6 +90,15 @@ function isNumericDate(v: unknown): v is number {
   return typeof v === "number" && Number.isFinite(v);
 }
 
+// Rejects every C0 control code point (U+0000-U+001F) and DEL (U+007F).
+function hasControlCharacter(value: string): boolean {
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
+}
+
 export function verifyJwt(token: string, cfg: AuthConfig, nowSeconds: number = Date.now() / 1000): VerifyResult {
   if (typeof token !== "string" || token.length === 0 || token.length > MAX_TOKEN_BYTES) return fail("malformed");
   const parts = token.split(".");
@@ -123,7 +132,7 @@ export function verifyJwt(token: string, cfg: AuthConfig, nowSeconds: number = D
   if (cfg.audience !== undefined && !audienceMatches(claims.aud, cfg.audience)) return fail("bad_audience");
 
   const sub = claims.sub;
-  if (typeof sub !== "string" || sub.length === 0 || sub.length > MAX_SUBJECT_CHARS || /[\x00-\x1f\x7f]/.test(sub)) {
+  if (typeof sub !== "string" || sub.length === 0 || sub.length > MAX_SUBJECT_CHARS || hasControlCharacter(sub)) {
     return fail("missing_sub");
   }
   if (!hasScope(claims)) return fail("insufficient_scope");
