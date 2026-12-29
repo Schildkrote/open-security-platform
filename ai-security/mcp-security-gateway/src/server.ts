@@ -95,8 +95,9 @@ export function buildHandler(db: DB, gateway: Gateway, adminToken?: string, auth
       if (path === "/admin/audit/verify" && method === "GET") return json(res, 200, audit.verifyChain(db));
 
       return json(res, 404, { error: "not found" });
-    } catch (e) {
-      return json(res, 400, { error: (e as Error).message });
+    } catch {
+      // Never echo internal exception text, request bodies, or bearer tokens.
+      return json(res, 400, { error: "bad request" });
     }
   };
 }
